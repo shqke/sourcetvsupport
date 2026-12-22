@@ -74,6 +74,8 @@ void* pfn_SteamInternal_GameServer_Init = NULL;
 void* pfn_OpenSocketInternal = NULL;
 
 CDetour* detour_SteamInternal_GameServer_Init = NULL;
+void* pfn_SteamGameServer_Shutdown = NULL;
+CDetour* detour_SteamGameServer_Shutdown = NULL;
 
 // SourceHook
 SH_DECL_HOOK1_void(IHLTVDirector, SetHLTVServer, SH_NOATTRIB, 0, IHLTVServer*);
@@ -265,6 +267,14 @@ DETOUR_DECL_STATIC6(Handler_SteamInternal_GameServer_Init, bool, uint32, unIP, u
 
 	return true;
 }
+
+// bug##: steamclient.so is unloaded here, LogOff hook has to be removed before that
+DETOUR_DECL_STATIC0(Handler_SteamGameServer_Shutdown, void)
+{
+	g_Extension.OnGameServer_Shutdown();
+
+	DETOUR_STATIC_CALL(Handler_SteamGameServer_Shutdown)();
+}
 #endif
 
 DETOUR_DECL_MEMBER0(Handler_CFrameSnapshotManager_LevelChanged, void)
@@ -322,6 +332,7 @@ void SMExtension::Load()
 	HitAnnouncement::detour_ForEachTerrorPlayer->EnableDetour();
 #if SOURCE_ENGINE == SE_LEFT4DEAD2
 	detour_SteamInternal_GameServer_Init->EnableDetour();
+	detour_SteamGameServer_Shutdown->EnableDetour();
 	CBaseClient::detour_SendFullConnectEvent->EnableDetour();
 #endif
 
@@ -377,6 +388,11 @@ void SMExtension::Unload()
 	if (detour_SteamInternal_GameServer_Init != NULL) {
 		detour_SteamInternal_GameServer_Init->Destroy();
 		detour_SteamInternal_GameServer_Init = NULL;
+	}
+
+	if (detour_SteamGameServer_Shutdown != NULL) {
+		detour_SteamGameServer_Shutdown->Destroy();
+		detour_SteamGameServer_Shutdown = NULL;
 	}
 
 	if (CSteam3Server::detour_NotifyClientDisconnect != NULL) {
@@ -523,6 +539,7 @@ bool SMExtension::SetupFromSteamAPILibrary(char* error, int maxlength)
 	} s_symbols[] = {
 		{ "SteamInternal_CreateInterface", pfn_SteamInternal_CreateInterface },
 		{ "SteamInternal_GameServer_Init", pfn_SteamInternal_GameServer_Init },
+		{ "SteamGameServer_Shutdown", pfn_SteamGameServer_Shutdown },
 		{ "SteamGameServer_GetHSteamPipe", pfn_SteamGameServer_GetHSteamPipe },
 		{ "SteamGameServer_GetHSteamUser", pfn_SteamGameServer_GetHSteamUser },
 	};
@@ -549,6 +566,13 @@ bool SMExtension::CreateDetours(char* error, size_t maxlength)
 	detour_SteamInternal_GameServer_Init = DETOUR_CREATE_STATIC(Handler_SteamInternal_GameServer_Init, pfn_SteamInternal_GameServer_Init);
 	if (detour_SteamInternal_GameServer_Init == NULL) {
 		ke::SafeStrcpy(error, maxlength, "Unable to create a detour for \"SteamInternal_GameServer_Init\"");
+
+		return false;
+	}
+
+	detour_SteamGameServer_Shutdown = DETOUR_CREATE_STATIC(Handler_SteamGameServer_Shutdown, pfn_SteamGameServer_Shutdown);
+	if (detour_SteamGameServer_Shutdown == NULL) {
+		ke::SafeStrcpy(error, maxlength, "Unable to create a detour for \"SteamGameServer_Shutdown\"");
 
 		return false;
 	}
